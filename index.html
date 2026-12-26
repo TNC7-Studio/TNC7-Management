@@ -898,7 +898,7 @@
 
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/12.17.1/firebase-app.js";
-        import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithRedirect, signOut } from "https://www.gstatic.com/firebasejs/12.17.1/firebase-auth.js";
+        import { initializeAuth, browserLocalPersistence, indexedDBLocalPersistence, browserPopupRedirectResolver, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithRedirect, signOut } from "https://www.gstatic.com/firebasejs/12.17.1/firebase-auth.js";
         import { initializeFirestore, doc, setDoc, deleteDoc, onSnapshot, collection, persistentLocalCache, persistentMultipleTabManager } from "https://www.gstatic.com/firebasejs/12.17.1/firebase-firestore.js";
 
         const appId = typeof __app_id !== 'undefined' ? __app_id : 'tnc7-management';
@@ -925,7 +925,8 @@
                 db = initializeFirestore(app, {
                     localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
                 });
-                auth = getAuth(app);
+                // login disimpan di localStorage (bukan IndexedDB): di HP, IndexedDB ditutup saat jendela Google terbuka → "Database is closing/hidden"
+                auth = initializeAuth(app, { persistence: [browserLocalPersistence, indexedDBLocalPersistence], popupRedirectResolver: browserPopupRedirectResolver });
             }
         } catch (e) {
             console.warn("Firebase initialization failed, falling back to local only mode.", e);
@@ -1166,7 +1167,7 @@
                     o.querySelector('#tnc7-kunci-pesan').textContent = '';
                     try { await signInWithPopup(auth, p); }
                     catch (e) {
-                        if (e && /popup-blocked|operation-not-supported/.test(e.code || '')) return signInWithRedirect(auth, p);
+                        if (e && (/popup-blocked|operation-not-supported/.test(e.code || '') || /closing\/hidden/.test(e.message || ''))) return signInWithRedirect(auth, p);
                         if (e && /popup-closed|cancelled-popup/.test(e.code || '')) return;
                         o.querySelector('#tnc7-kunci-pesan').textContent = 'Gagal masuk: ' + ((e && e.code) || e);
                     }
