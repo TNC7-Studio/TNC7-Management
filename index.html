@@ -899,7 +899,7 @@
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/12.17.1/firebase-app.js";
         import { initializeAuth, browserLocalPersistence, indexedDBLocalPersistence, browserPopupRedirectResolver, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithRedirect, signOut } from "https://www.gstatic.com/firebasejs/12.17.1/firebase-auth.js";
-        import { initializeFirestore, doc, setDoc, deleteDoc, onSnapshot, collection, persistentLocalCache, persistentMultipleTabManager } from "https://www.gstatic.com/firebasejs/12.17.1/firebase-firestore.js";
+        import { initializeFirestore, doc, setDoc, getDoc, updateDoc, serverTimestamp, deleteDoc, onSnapshot, collection, persistentLocalCache, persistentMultipleTabManager } from "https://www.gstatic.com/firebasejs/12.17.1/firebase-firestore.js";
 
         const appId = typeof __app_id !== 'undefined' ? __app_id : 'tnc7-management';
         
@@ -1094,6 +1094,7 @@
                 onAuthStateChanged(auth, (user) => {
                     if (user && !user.isAnonymous) {
                         userId = user.uid;
+                        catatPengajuan(user);
                         state.isCloudConnected = true;
                         setCloudOnline();
                         startSyncingSettings();
@@ -1104,6 +1105,7 @@
                         setCloudOffline();
                         if (unsubscribeChannels) unsubscribeChannels();
                         if (unsubscribeSettings) unsubscribeSettings();
+                        if (unsubscribeIzin) { unsubscribeIzin(); unsubscribeIzin = null; }
                         kunciLayar('masuk');
                     }
                 });
@@ -1113,6 +1115,35 @@
 
             setTimeout(silentAutoSync, 3000);
             setInterval(silentAutoSync, 5 * 60 * 1000);
+        }
+
+        // Akun anggota dicatat di users/{uid} dengan apps.tnc7-management = waktu buka (sama seperti gerbang apl TNC7 lain):
+        // akun yang belum diizinkan muncul sebagai pengajuan di tab Pengajuan Dasbor TNC7. Admin & email tim tidak perlu dicatat.
+        const EMAIL_LEWAT = ['studiotnc7@gmail.com', 'nadhivaputriqothrunnada@gmail.com'];
+        async function catatPengajuan(user) {
+            if (!db || !user || !user.email || EMAIL_LEWAT.includes(user.email.toLowerCase())) return;
+            try {
+                const ref = doc(db, 'users', user.uid), snap = await getDoc(ref);
+                if (!snap.exists()) {
+                    const d = { email: user.email, status: 'pending', createdAt: serverTimestamp(), lastSeen: serverTimestamp(), renders: 0, renderSeconds: 0, apps: { [appId]: serverTimestamp() } };
+                    const nama = (user.displayName || '').trim().slice(0, 60); if (nama) d.name = nama;
+                    await setDoc(ref, d);
+                } else {
+                    await updateDoc(ref, { lastSeen: serverTimestamp(), ['apps.' + appId]: serverTimestamp() });
+                }
+            } catch (e) { console.warn('Gagal mencatat pengajuan:', e); }
+        }
+        // Belum diizinkan: pantau dokumen akun sendiri (1 dokumen), begitu admin mengizinkan data langsung dibuka tanpa muat ulang
+        let unsubscribeIzin = null;
+        function tungguIzin() {
+            if (!userId || !db || unsubscribeIzin) return;
+            unsubscribeIzin = onSnapshot(doc(db, 'users', userId), (s) => {
+                const d = s.data() || {};
+                if (d.status === 'approved' && d.akses && d.akses[appId] === true) {
+                    unsubscribeIzin(); unsubscribeIzin = null;
+                    kunciLayar('tunggu'); startSyncingChannels(); startSyncingSettings();
+                }
+            }, () => { unsubscribeIzin = null; });
         }
 
         function startSyncingSettings() {
@@ -1145,7 +1176,7 @@
                     updateFilters();
                     if (!firstSyncDone && state.items.length > 0 && !snapshot.metadata.fromCache) { firstSyncDone = true; setTimeout(silentAutoSync, 500); }
                 }
-            }, (error) => { console.error("Error syncing channels: ", error); if (error && error.code === 'permission-denied') kunciLayar('ditolak'); });
+            }, (error) => { console.error("Error syncing channels: ", error); if (error && error.code === 'permission-denied') { kunciLayar('ditolak'); tungguIzin(); } });
         }
 
         // ---------- Layar masuk (Google): menutupi aplikasi sampai akun diizinkan ----------
@@ -1180,7 +1211,7 @@
             const teks = o.querySelector('#tnc7-kunci-teks');
             if (mode === 'tunggu') teks.textContent = 'Memeriksa akun…';
             else if (mode === 'masuk') teks.textContent = 'Masuk dengan akun Google yang sudah diizinkan admin TNC7.';
-            else teks.textContent = 'Akun ' + ((u && u.email) || '') + ' belum diizinkan memakai ' + nama + '. Minta izin ke admin TNC7.';
+            else teks.textContent = 'Akun ' + ((u && u.email) || '') + ' belum diizinkan memakai ' + nama + '. Pengajuan izin sudah dikirim ke admin TNC7; halaman ini terbuka sendiri setelah diizinkan.';
             o.querySelector('#tnc7-kunci-google').style.display = mode === 'masuk' ? '' : 'none';
             o.querySelector('#tnc7-kunci-keluar').style.display = mode === 'ditolak' ? '' : 'none';
         }
